@@ -1281,6 +1281,11 @@ os.makedirs(_STATIC_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=_TEMPLATES_DIR)
 
+# ─── OPERATION CODE RED (zaseban modul, /codered) ─────────────────────────────
+# Odvojeno stanje, baza i kolačići — ne dira Black Grid logiku.
+from codered import router as codered_router
+app.include_router(codered_router)
+
 
 # ─── HELPERS ──────────────────────────────────────────────────────────────────
 

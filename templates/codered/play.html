@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#121826">
+<title>Operation Code Red – kapiten</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="/static/codered/cr.css?v=1">
+</head>
+<body>
+<div class="top"><div class="in">
+  <span class="brand">CODE <b>RED</b></span>
+  <span id="teamBadge" class="badge hidden"></span>
+  <span class="spacer"></span>
+  <span id="stepBadge" class="badge hidden"></span>
+  <span id="timer" class="timer"></span>
+</div></div>
+
+<main class="wrap">
+  <!-- PRIJAVA -->
+  <section id="join" class="hidden">
+    <p class="eyebrow" style="margin-top:12px">Pravna krizna simulacija</p>
+    <h1 style="margin-top:6px">Prijava kapitena tima</h1>
+    <p class="muted" style="margin-top:8px">Samo kapiten prijavljuje tim i predaje odluke. Ostali članovi rade uživo, sa štampanim materijalom.</p>
+    <div class="card">
+      <label for="code">Kod vežbe (sa projektora)</label>
+      <input id="code" autocomplete="off" autocapitalize="characters" placeholder="CR-0000" inputmode="text">
+      <label>Tim</label>
+      <div id="teamPick" class="teams"></div>
+      <label for="name">Ime kapitena</label>
+      <input id="name" maxlength="40" autocomplete="given-name" placeholder="npr. Jelena">
+      <button id="joinBtn" class="btn block">Prijavi tim</button>
+      <p id="joinErr" class="err" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- IGRA -->
+  <section id="game" class="hidden"></section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+  };
+
+  let me = null, pickedTeam = null, renderedKey = "", leftAt = null, leftBase = null, busy = false;
+
+  async function api(path, body) {
+    const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+    opt.credentials = "same-origin";
+    const r = await fetch("/codered/api/" + path, opt);
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok && !j.error) j.error = "Greška u vezi (" + r.status + "). Pokušajte ponovo.";
+    return j;
+  }
+
+  // ── PRIJAVA ──
+  function renderJoin(d) {
+    $("join").classList.remove("hidden"); $("game").classList.add("hidden");
+    $("teamBadge").classList.add("hidden"); $("stepBadge").classList.add("hidden"); $("timer").textContent = "";
+    const box = $("teamPick"); box.textContent = "";
+    d.teams.forEach((t) => {
+      const b = el("button", t === pickedTeam ? "sel" : "", t);
+      b.type = "button";
+      if (d.taken.includes(t)) { b.disabled = true; b.title = "Tim već ima kapitena"; }
+      b.onclick = () => { pickedTeam = t; renderJoin(d); };
+      box.appendChild(b);
+    });
+  }
+  $("joinBtn").onclick = async () => {
+    $("joinErr").textContent = "";
+    if (!pickedTeam) { $("joinErr").textContent = "Izaberite tim."; return; }
+    $("joinBtn").disabled = true;
+    const j = await api("join", { code: $("code").value, team: pickedTeam, name: $("name").value });
+    $("joinBtn").disabled = false;
+    if (!j.ok) { $("joinErr").textContent = j.error || "Prijava nije uspela."; return; }
+    renderedKey = ""; poll();
+  };
+
+  // ── IGRA ──
+  function draftKey(stepId) { return "cr_draft_" + me.team + "_" + stepId; }
+
+  function header(step) {
+    const c = el("div", "card inject");
+    const top = el("div", "row between");
+    top.appendChild(el("span", "eyebrow", step.label));
+    if (step.clock) top.appendChild(el("span", "clock", step.clock));
+    c.appendChild(top);
+    c.appendChild(el("h2", null, step.title)).style.marginTop = "6px";
+    if (step.inject) { const p = el("p", null, step.inject); p.style.marginTop = "8px"; c.appendChild(p); }
+    return c;
+  }
+
+  function renderForm(g, step) {
+    const draft = store.get(draftKey(step.id)) || { mc: [], open: "" };
+    const form = el("div", "card");
+    step.mc.forEach((q, i) => {
+      const qd = el("div", "q");
+      qd.appendChild(el("div", "qn", "Pitanje " + (i + 1) + " • 5 poena"));
+      qd.appendChild(el("div", "qt", q.q));
+      Object.keys(q.opts).forEach((k) => {
+        const b = el("button", "opt" + (draft.mc[i] === k ? " sel" : ""));
+        b.type = "button";
+        b.appendChild(el("span", "l", k)); b.appendChild(el("span", null, q.opts[k]));
+        b.onclick = () => { draft.mc[i] = k; store.set(draftKey(step.id), draft);
+          qd.querySelectorAll(".opt").forEach((x) => x.classList.remove("sel")); b.classList.add("sel"); armReset(); };
+        qd.appendChild(b);
+      });
+      form.appendChild(qd);
+    });
+    const oq = el("div", "q");
+    const pts = step.open_max ? " • do " + step.open_max + " poena" : "";
+    oq.appendChild(el("div", "qn", (step.mc.length ? "Pitanje " + (step.mc.length + 1) : "Zadatak") + pts));
+    oq.appendChild(el("div", "qt", step.open));
+    const ta = el("textarea"); ta.value = draft.open || "";
+    ta.placeholder = step.kind === "statement" ? "Tekst saopštenja…" : "Odluka tima i pravni osnov…";
+    const cnt = el("div", "counter");
+    const updCount = () => {
+      const w = ta.value.trim() ? ta.value.trim().split(/\s+/).length : 0;
+      cnt.textContent = step.max_words ? (w + " / " + (step.kind === "statement" ? 100 : step.max_words) + " reči") : (ta.value.length + " znakova");
+      cnt.classList.toggle("over", !!step.max_words && w > step.max_words);
+    };
+    ta.oninput = () => { draft.open = ta.value; store.set(draftKey(step.id), draft); updCount(); armReset(); };
+    updCount();
+    oq.appendChild(ta); oq.appendChild(cnt);
+    form.appendChild(oq);
+
+    const btn = el("button", "btn block", "Predaj odluku tima");
+    const err = el("p", "err"); err.setAttribute("role", "alert");
+    let armed = false;
+    function armReset() { armed = false; btn.textContent = "Predaj odluku tima"; btn.classList.remove("amber"); }
+    btn.onclick = async () => {
+      err.textContent = "";
+      if (step.mc.some((_, i) => !draft.mc[i])) { err.textContent = "Odgovorite na sva pitanja sa ponuđenim odgovorima."; return; }
+      if (!(draft.open || "").trim()) { err.textContent = "Unesite odgovor na otvoreno pitanje."; return; }
+      if (!armed) { armed = true; btn.textContent = "Potvrdi predaju – posle toga nema izmena"; btn.classList.add("amber"); return; }
+      btn.disabled = true; busy = true;
+      const j = await api("submit", { step_id: step.id, mc: step.mc.map((_, i) => draft.mc[i]), open: draft.open });
+      busy = false; btn.disabled = false;
+      if (!j.ok) { err.textContent = j.error || "Predaja nije uspela."; armReset(); return; }
+      store.del(draftKey(step.id)); renderedKey = ""; poll();
+    };
+    form.appendChild(btn); form.appendChild(err);
+    g.appendChild(form);
+  }
+
+  function renderAnswers(g, step, sub, reveal) {
+    const c = el("div", "card");
+    step.mc.forEach((q, i) => {
+      const qd = el("div", "q");
+      qd.appendChild(el("div", "qn", "Pitanje " + (i + 1)));
+      qd.appendChild(el("div", "qt", q.q));
+      Object.keys(q.opts).forEach((k) => {
+        const mine = sub && sub.mc[i] === k;
+        let cls = "opt";
+        if (reveal && step.correct) { if (k === step.correct[i]) cls += " ok"; else if (mine) cls += " bad"; }
+        else if (mine) cls += " sel";
+        if (!mine && !(reveal && step.correct && k === step.correct[i])) return;
+        const b = el("button", cls); b.disabled = true;
+        b.appendChild(el("span", "l", k));
+        let txt = q.opts[k];
+        if (reveal && step.correct) txt += k === step.correct[i] ? (mine ? "  — vaš odgovor, tačno" : "  — tačan odgovor") : "  — vaš odgovor, netačno";
+        b.appendChild(el("span", null, txt));
+        qd.appendChild(b);
+      });
+      c.appendChild(qd);
+    });
+    if (sub && sub.open) {
+      const oq = el("div", "q");
+      oq.appendChild(el("div", "qn", step.mc.length ? "Vaš odgovor na otvoreno pitanje" : "Vaš odgovor"));
+      const t = el("div", "opentext", sub.open); oq.appendChild(t);
+      c.appendChild(oq);
+    }
+    g.appendChild(c);
+  }
+
+  function render(d) {
+    $("join").classList.add("hidden");
+    const g = $("game"); g.classList.remove("hidden");
+    $("teamBadge").textContent = "TIM " + d.team; $("teamBadge").className = "badge red";
+    $("stepBadge").textContent = d.step.label; $("stepBadge").classList.remove("hidden");
+    const step = d.step, sub = d.submission, reveal = d.status === "revealed";
+    const key = [step.id, d.status, !!sub, d.show_scores, d.total, JSON.stringify(d.step_points), JSON.stringify(d.leaderboard)].join("|");
+    if (key === renderedKey) return;
+    // Ne prekidaj kapitena dok kuca: forma se ne crta ponovo dok je korak otvoren i nepredat.
+    if (renderedKey.split("|")[0] === step.id && d.status === "open" && !sub && g.querySelector("textarea") && renderedKey.split("|")[1] === "open") { return; }
+    renderedKey = key;
+    g.textContent = "";
+
+    if (step.kind === "lobby") {
+      g.appendChild(header(step));
+      const c = el("div", "card done");
+      c.appendChild(el("div", "big", "✓")); c.appendChild(el("h2", null, "Tim je prijavljen"));
+      c.appendChild(el("p", "muted", "Kapiten: " + d.captain + ". Sačekajte da moderator pokrene fazu 1. Ekran se sam osvežava."));
+      g.appendChild(c);
+      g.appendChild(leaveLink());
+      return;
+    }
+    if (step.kind === "end") {
+      const c = el("div", "card done");
+      c.appendChild(el("p", "eyebrow", "Kraj vežbe"));
+      c.appendChild(el("h2", null, step.title)).style.marginTop = "10px";
+      if (d.show_scores && d.total != null) c.appendChild(el("p", "muted", "Ukupno poena vašeg tima: " + d.total + " / 100")).style.marginTop = "12px";
+      g.appendChild(c);
+      board(g, d);
+      return;
+    }
+    g.appendChild(header(step));
+    if (d.status === "open" && !sub) { renderForm(g, step); return; }
+
+    const st = el("div", "card done");
+    if (sub) { st.appendChild(el("div", "big", "✓")); st.appendChild(el("h2", null, "Odluka je predata")); }
+    else { st.appendChild(el("div", "big", "—")).style.color = "var(--red)"; st.appendChild(el("h2", null, "Predaja je zaključana")); }
+    st.appendChild(el("p", "muted", reveal ? "Moderator je prikazao ključ." : "Sačekajte komentar moderatora."));
+    if (reveal && d.step_points) {
+      const p = d.step_points;
+      const t = step.mc.length ? ("Pitanja sa ponuđenim odgovorima: " + p.auto + " / " + step.mc.length * 5) : "";
+      const o = p.open == null ? "otvoreno pitanje se još ocenjuje" : ("otvoreno pitanje: " + p.open + " / " + step.open_max);
+      st.appendChild(el("p", null, [t, o].filter(Boolean).join(" • "))).style.marginTop = "8px";
+    }
+    g.appendChild(st);
+    if (reveal && step.twist) g.appendChild(el("div", "card twist", step.twist));
+    if (reveal && step.lesson) { const l = el("div", "card lesson"); l.appendChild(el("p", "eyebrow", "Lekcija")); l.appendChild(el("p", null, step.lesson)); g.appendChild(l); }
+    if (step.mc.length || sub) renderAnswers(g, step, sub, reveal);
+    board(g, d);
+  }
+
+  function board(g, d) {
+    if (!d.show_scores || !d.leaderboard) return;
+    const c = el("div", "card");
+    c.appendChild(el("p", "eyebrow", "Rang-lista"));
+    const t = el("table");
+    d.leaderboard.forEach((r, i) => {
+      const tr = el("tr");
+      tr.appendChild(el("td", null, (i + 1) + "."));
+      const n = el("td", null, r.team + (r.team === d.team ? " (vi)" : "")); if (r.team === d.team) n.style.color = "var(--amber)";
+      tr.appendChild(n); tr.appendChild(el("td", null, r.total + " / 100"));
+      t.appendChild(tr);
+    });
+    c.appendChild(t); g.appendChild(c);
+  }
+
+  function leaveLink() {
+    const p = el("p", "small"); p.style.marginTop = "16px"; p.style.textAlign = "center";
+    p.textContent = "Pogrešan tim? Zamolite moderatora da oslobodi tim.";
+    return p;
+  }
+
+  function tick() {
+    if (leftBase == null) { $("timer").textContent = ""; return; }
+    const left = Math.max(0, leftBase - Math.round((Date.now() - leftAt) / 1000));
+    const m = Math.floor(left / 60), s = left % 60;
+    $("timer").textContent = m + ":" + String(s).padStart(2, "0");
+    $("timer").classList.toggle("zero", left === 0);
+  }
+
+  async function poll() {
+    if (busy) return;
+    try {
+      const d = await api("me");
+      if (!d.ok) return;
+      me = d;
+      if (!d.joined) { renderJoin(d); leftBase = null; tick(); return; }
+      leftBase = d.left; leftAt = Date.now(); tick();
+      render(d);
+    } catch (e) { /* mreža: probaj ponovo na sledećem krugu */ }
+  }
+  poll();
+  setInterval(poll, 3000);
+  setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+})();
+</script>
+</body>
+</html>

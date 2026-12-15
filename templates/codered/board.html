@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Operation Code Red – projektor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="/static/codered/cr.css?v=1">
+<style>
+  body { overflow: hidden; }
+  .stage { height: 100dvh; display: grid; grid-template-columns: 1fr 1.25fr; gap: 4vw; padding: 5vh 5vw; }
+  .join { display: flex; flex-direction: column; justify-content: center; gap: 2.4vh; }
+  .join img { width: min(30vw, 46vh); height: auto; border-radius: 14px; background: #F4F1EC; padding: 1.2vw; }
+  .code { font-family: var(--head); font-size: 7vw; line-height: 1; color: var(--paper); }
+  .url { font-size: 1.6vw; color: var(--text-2); }
+  .right { display: flex; flex-direction: column; justify-content: center; gap: 3vh; }
+  .stepl { font-family: var(--head); color: var(--amber); font-size: 1.8vw; letter-spacing: .2vw; text-transform: uppercase; }
+  .stept { font-family: var(--head); color: var(--paper); font-size: 3.6vw; line-height: 1.1; }
+  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1vw; }
+  .chip { border: 2px solid var(--line); border-radius: 12px; padding: 1.4vh 1vw; background: var(--panel); }
+  .chip .n { font-family: var(--head); font-size: 2.2vw; color: var(--paper); letter-spacing: .1vw; }
+  .chip .s { font-size: 1.2vw; color: var(--text-3); }
+  .chip.joined { border-color: #46557A; }
+  .chip.sub { border-color: var(--green); }
+  .chip.sub .s { color: var(--green); }
+  .lb td { font-size: 1.6vw; padding: .9vh .6vw; }
+  .lb td.t { font-family: var(--head); color: var(--paper); }
+  .eyebrow { font-size: 1.1vw; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="join">
+    <p class="eyebrow">Operation Code Red • kapiten tima</p>
+    <img src="/static/codered/qr.png" alt="QR kod za prijavu kapitena">
+    <div class="url">{{ public_url }}</div>
+    <div><p class="eyebrow">Kod vežbe</p><div id="code" class="code">—</div></div>
+  </div>
+  <div class="right">
+    <div><div id="stepl" class="stepl"></div><div id="stept" class="stept"></div></div>
+    <div id="status" class="url"></div>
+    <div id="chips" class="chips"></div>
+    <table class="lb hidden" id="lb"><tbody id="lbBody"></tbody></table>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  let leftBase = null, leftAt = 0, last = null;
+  function status() {
+    if (!last) return;
+    const scored = ["phase", "statement", "bonus"].includes(last.step.kind);
+    let t = "";
+    if (last.step.kind === "lobby") t = "Kapiteni: skenirajte QR kod, unesite kod vežbe i izaberite tim.";
+    else if (scored) {
+      const n = last.teams.filter((x) => x.submitted).length;
+      t = (last.status === "open" ? "Predaja otvorena" : last.status === "closed" ? "Predaja zaključana" : "Ključ prikazan") + " • predalo " + n + " od " + last.teams.length + " timova";
+      if (leftBase != null && last.status === "open") {
+        const left = Math.max(0, leftBase - Math.round((Date.now() - leftAt) / 1000));
+        t += " • " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+      }
+    }
+    $("status").textContent = t;
+  }
+  async function poll() {
+    try {
+      const r = await fetch("/codered/api/board"); const d = await r.json(); last = d;
+      $("code").textContent = d.code;
+      $("stepl").textContent = d.step.label + (d.step.clock ? " • " + d.step.clock : "");
+      $("stept").textContent = d.step.title;
+      leftBase = d.left; leftAt = Date.now(); status();
+      const scored = ["phase", "statement", "bonus"].includes(d.step.kind);
+      const ch = $("chips"); ch.textContent = "";
+      d.teams.forEach((t) => {
+        const c = el("div", "chip" + (t.joined ? " joined" : "") + (scored && t.submitted ? " sub" : ""));
+        c.appendChild(el("div", "n", t.team));
+        c.appendChild(el("div", "s", !t.joined ? "čeka kapitena" : scored ? (t.submitted ? "✓ predato" : "radi…") : "prijavljen"));
+        ch.appendChild(c);
+      });
+      const lb = $("lb"), body = $("lbBody");
+      if (d.leaderboard) {
+        lb.classList.remove("hidden"); body.textContent = "";
+        d.leaderboard.forEach((r, i) => { const tr = el("tr"); tr.appendChild(el("td", null, (i + 1) + ".")); tr.appendChild(el("td", "t", r.team)); tr.appendChild(el("td", null, r.total + " / 100")); body.appendChild(tr); });
+      } else lb.classList.add("hidden");
+    } catch (e) {}
+  }
+  poll(); setInterval(poll, 3000); setInterval(status, 1000);
+})();
+</script>
+</body>
+</html>

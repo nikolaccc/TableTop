@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#121826">
+<title>Operation Code Red – moderator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="/static/codered/cr.css?v=1">
+</head>
+<body>
+<div class="top"><div class="in wide">
+  <span class="brand">CODE <b>RED</b> • moderator</span>
+  <span class="spacer"></span>
+  <span id="codeBadge" class="badge amber hidden"></span>
+  <span id="timer" class="timer"></span>
+</div></div>
+
+<main class="wrap wide">
+  <section id="login" class="hidden" style="max-width:420px;margin:40px auto">
+    <h1>Moderatorska prijava</h1>
+    <p class="muted" style="margin-top:6px">Ista lozinka kao za Black Grid moderatorski panel.</p>
+    <div class="card">
+      <label for="pw">Lozinka</label>
+      <input id="pw" type="password" autocomplete="current-password">
+      <button id="loginBtn" class="btn block">Prijavi se</button>
+      <p id="loginErr" class="err" role="alert"></p>
+    </div>
+  </section>
+
+  <section id="panel" class="hidden">
+    <div class="grid2">
+      <div class="card">
+        <div class="row between">
+          <div>
+            <p class="eyebrow">Kod vežbe za kapitene</p>
+            <p id="code" style="font-family:var(--head);font-size:40px;color:var(--paper);line-height:1.1"></p>
+            <p class="small" id="url"></p>
+          </div>
+          <div style="text-align:right">
+            <a class="btn ghost sm" style="display:inline-flex;align-items:center;text-decoration:none" href="/codered/board" target="_blank" rel="noopener">Ekran za projektor ↗</a>
+            <p style="margin-top:8px"><a class="btn ghost sm" style="display:inline-flex;align-items:center;text-decoration:none" href="/codered/api/mod/export.csv">Izvoz rezultata (CSV)</a></p>
+          </div>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <label for="tc" style="margin:0">Broj timova</label>
+          <select id="tc" style="width:90px"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
+          <button id="newBtn" class="btn ghost sm">Nova vežba (briše sve)</button>
+          <span class="spacer"></span>
+          <button id="logoutBtn" class="btn ghost sm">Odjava</button>
+        </div>
+        <p id="newErr" class="err"></p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">Tok vežbe</p>
+        <div id="steps" class="steps" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:12px">
+          <label for="mins" style="margin:0">Minuta po koraku</label>
+          <input id="mins" type="number" min="0" max="60" value="7" style="width:80px">
+          <span class="small">tajmer na telefonima je informativan, predaju zaključavate vi</span>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <span id="statusBadge" class="badge"></span>
+          <span class="spacer"></span>
+          <button id="openBtn" class="btn green sm">Otvori predaju</button>
+          <button id="closeBtn" class="btn amber sm">Zaključaj</button>
+          <button id="revealBtn" class="btn sm">Prikaži ključ timovima</button>
+          <button id="nextBtn" class="btn ghost sm">Sledeći korak →</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <div>
+          <p class="eyebrow" id="stepLabel"></p>
+          <h2 id="stepTitle" style="margin-top:4px"></h2>
+        </div>
+        <p id="keyLine" class="muted" style="text-align:right"></p>
+      </div>
+      <p id="stepOpen" class="small" style="margin-top:6px"></p>
+      <div style="overflow-x:auto;margin-top:10px">
+        <table>
+          <thead><tr><th>Tim</th><th>Kapiten</th><th>Odgovori</th><th>Otvoreni odgovor</th><th>Ocena</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <p class="eyebrow">Rang-lista</p>
+        <label class="row" style="margin:0;gap:8px;cursor:pointer"><input id="showScores" type="checkbox" style="width:auto"> Prikaži rezultate timovima i na projektoru</label>
+      </div>
+      <div style="overflow-x:auto;margin-top:8px">
+        <table><thead id="lbHead"></thead><tbody id="lbBody"></tbody></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  let S = null, leftBase = null, leftAt = 0, lastRowsKey = "";
+
+  async function api(path, body) {
+    const opt = body !== undefined ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+    opt.credentials = "same-origin";
+    const r = await fetch("/codered/api/" + path, opt);
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (r.status === 401) { showLogin(); }
+    return j;
+  }
+  function showLogin() { $("login").classList.remove("hidden"); $("panel").classList.add("hidden"); $("codeBadge").classList.add("hidden"); }
+
+  $("loginBtn").onclick = async () => {
+    const j = await api("mod/login", { password: $("pw").value });
+    if (!j.ok) { $("loginErr").textContent = j.error || "Greška"; return; }
+    $("pw").value = ""; poll();
+  };
+  $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
+  $("logoutBtn").onclick = async () => { await api("mod/logout", {}); showLogin(); };
+
+  let newArmed = false;
+  $("newBtn").onclick = async () => {
+    if (!newArmed) { newArmed = true; $("newBtn").textContent = "Sigurno? Klik ponovo"; $("newBtn").classList.add("amber"); setTimeout(() => { newArmed = false; $("newBtn").textContent = "Nova vežba (briše sve)"; $("newBtn").classList.remove("amber"); }, 4000); return; }
+    newArmed = false; $("newBtn").textContent = "Nova vežba (briše sve)"; $("newBtn").classList.remove("amber");
+    const j = await api("mod/setup", { team_count: parseInt($("tc").value, 10) });
+    $("newErr").textContent = j.ok ? "" : (j.error || "Greška");
+    lastRowsKey = ""; poll();
+  };
+  const mins = () => Math.max(0, Math.min(60, parseInt($("mins").value || "0", 10) || 0));
+  $("openBtn").onclick = () => act("mod/status", { status: "open", minutes: mins() });
+  $("closeBtn").onclick = () => act("mod/status", { status: "closed" });
+  $("revealBtn").onclick = () => act("mod/status", { status: "revealed" });
+  $("nextBtn").onclick = () => { if (S && S.step_index < S.steps.length - 1) act("mod/goto", { step: S.step_index + 1, minutes: mins() }); };
+  $("showScores").onchange = () => act("mod/show_scores", { show: $("showScores").checked });
+
+  async function act(path, body) { await api(path, body); lastRowsKey = ""; poll(); }
+
+  const STATUS = { open: ["Predaja otvorena", "badge green"], closed: ["Predaja zaključana", "badge amber"], revealed: ["Ključ prikazan timovima", "badge red"] };
+
+  function render(d) {
+    S = d;
+    $("login").classList.add("hidden"); $("panel").classList.remove("hidden");
+    $("codeBadge").textContent = d.code; $("codeBadge").classList.remove("hidden");
+    $("code").textContent = d.code; $("url").textContent = d.public_url;
+    $("tc").value = String(d.team_count);
+    $("showScores").checked = d.show_scores;
+
+    const st = $("steps"); st.textContent = "";
+    d.steps.forEach((s, i) => {
+      const b = el("button", i === d.step_index ? "cur" : "", s.label); b.type = "button";
+      b.onclick = () => act("mod/goto", { step: i, minutes: mins() });
+      st.appendChild(b);
+    });
+    const step = d.step, scored = ["phase", "statement", "bonus"].includes(step.kind);
+    const [stxt, scls] = STATUS[d.status] || ["", "badge"];
+    $("statusBadge").textContent = scored ? stxt : "Bez predaje u ovom koraku"; $("statusBadge").className = scored ? scls : "badge";
+    ["openBtn", "closeBtn", "revealBtn"].forEach((id) => $(id).disabled = !scored);
+    $("stepLabel").textContent = step.label + (step.clock ? " • " + step.clock : "");
+    $("stepTitle").textContent = step.title;
+    $("stepOpen").textContent = step.open || step.inject || "";
+    $("keyLine").textContent = step.correct && step.correct.length ? "Ključ: " + step.correct.map((c, i) => (i + 1) + " – " + c).join(", ") : "";
+
+    // Redovi timova: ne crtaj ponovo ako se ništa nije promenilo (da klik na ocenu ne "skače").
+    const rowsKey = JSON.stringify([step.id, d.status, d.teams.map((t) => [t.team, t.captain, t.sub, t.scores.per[step.id]])]);
+    if (rowsKey !== lastRowsKey) {
+      lastRowsKey = rowsKey;
+      const tb = $("rows"); tb.textContent = "";
+      d.teams.forEach((t) => {
+        const tr = el("tr");
+        tr.appendChild(el("td", null, t.team)).style.fontFamily = "var(--head)";
+        const cap = el("td");
+        if (t.captain) {
+          cap.appendChild(el("div", null, t.captain));
+          const rb = el("button", "btn ghost sm", "Oslobodi tim"); rb.style.marginTop = "6px";
+          rb.onclick = () => act("mod/release_team", { team: t.team });
+          cap.appendChild(rb);
+        } else cap.appendChild(el("span", "small", "nije prijavljen"));
+        tr.appendChild(cap);
+        const ans = el("td");
+        if (!scored) ans.appendChild(el("span", "small", "—"));
+        else if (!t.sub) ans.appendChild(el("span", "bad-t", "nije predato"));
+        else {
+          if (step.correct && step.correct.length) {
+            t.sub.mc.forEach((a, i) => { const ok = a === step.correct[i]; ans.appendChild(el("div", ok ? "ok-t" : "bad-t", (i + 1) + ": " + a + (ok ? " ✓ tačno" : " ✗ netačno"))); });
+            ans.appendChild(el("div", "small", "auto: " + t.scores.per[step.id].auto + " poena"));
+          } else ans.appendChild(el("span", "ok-t", "predato ✓"));
+        }
+        tr.appendChild(ans);
+        const op = el("td");
+        if (scored && t.sub && t.sub.open) op.appendChild(el("div", "opentext", t.sub.open));
+        tr.appendChild(op);
+        const sc = el("td");
+        if (scored && t.sub) {
+          const cur = t.scores.per[step.id].open;
+          const box = el("div", "scale");
+          d.scale.forEach((p) => {
+            const b = el("button", cur === p ? "on" : "", String(p)); b.type = "button";
+            b.onclick = () => act("mod/score", { team: t.team, step_id: step.id, points: cur === p ? null : p });
+            box.appendChild(b);
+          });
+          sc.appendChild(box);
+          sc.appendChild(el("div", "small", cur == null ? "neocenjeno" : (cur + " / " + step.open_max)));
+        }
+        tr.appendChild(sc);
+        tb.appendChild(tr);
+      });
+    }
+
+    const hd = $("lbHead"); hd.textContent = "";
+    const hr = el("tr"); hr.appendChild(el("th", null, "#")); hr.appendChild(el("th", null, "Tim"));
+    d.scored_steps.forEach((s) => hr.appendChild(el("th", null, s.label + " /" + s.max)));
+    hr.appendChild(el("th", null, "Ukupno /" + d.max_total)); hd.appendChild(hr);
+    const by = {}; d.teams.forEach((t) => by[t.team] = t);
+    const lb = $("lbBody"); lb.textContent = "";
+    d.leaderboard.forEach((r, i) => {
+      const tr = el("tr"); tr.appendChild(el("td", null, String(i + 1))); tr.appendChild(el("td", null, r.team));
+      d.scored_steps.forEach((s) => {
+        const p = by[r.team].scores.per[s.id];
+        const pend = p.submitted && p.open == null;
+        tr.appendChild(el("td", pend ? "small" : null, p.submitted ? (p.auto + (p.open || 0)) + (pend ? " (čeka ocenu)" : "") : "—"));
+      });
+      const tot = el("td", null, String(r.total)); tot.style.fontWeight = "600"; tr.appendChild(tot);
+      lb.appendChild(tr);
+    });
+    leftBase = d.left; leftAt = Date.now(); tick();
+  }
+
+  function tick() {
+    if (leftBase == null) { $("timer").textContent = ""; return; }
+    const left = Math.max(0, leftBase - Math.round((Date.now() - leftAt) / 1000));
+    $("timer").textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    $("timer").classList.toggle("zero", left === 0);
+  }
+  async function poll() {
+    try { const d = await api("mod/state"); if (d && d.ok) render(d); } catch (e) {}
+  }
+  poll(); setInterval(poll, 3000); setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

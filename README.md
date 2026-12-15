@@ -77,3 +77,25 @@ blackgrid/
 - **Live push (SSE)** — `/api/events_stream`: injecti, breaking vesti, otključavanja, predaje i promene tajmera stižu klijentima za ~1s umesto čekanja na polling; filtrirano po timu, moderatorski događaji samo mod panelu. Polling ostaje kao fallback, EventSource se sam rekonektuje.
 3. Moderator pokreće injecte i prati timove u realnom vremenu
 4. Po završetku konsenzusa → moderator klikne "Otključaj" za sledeću fazu
+
+---
+
+## Operation Code Red — modul `/codered`
+
+Pravna krizna simulacija za studente prava (bolnica pod ransomware napadom, 4 faze + saopštenje + bonus).
+Potpuno odvojen od Black Grid logike: svoje rute, stanje, baza (`codered.db` pored `blackgrid.db`) i kolačići.
+**Nema novih Azure podešavanja** — koristi postojeću moderatorsku lozinku (`MOD_PWD_HASH` / `MOD_PASSWORD`).
+
+| Adresa | Ko | Šta |
+|---|---|---|
+| `/codered` | kapiten tima (telefon) | prijava kodom vežbe, izbor tima, predaja odgovora |
+| `/codered/mod` | moderator | nova vežba, tok koraka, zaključavanje, ključ, ocene, CSV izvoz |
+| `/codered/board` | projektor | QR kod, kod vežbe, status timova, rang-lista |
+
+Fajlovi: `codered.py` (logika), `codered_data.py` (sadržaj — pitanja i ključ menjaju se ovde),
+`templates/codered/*.html`, `static/codered/` (stil i QR kod).
+
+Tok: moderator klikne **Nova vežba** (2–6 timova) → kod `CR-xxxx` se vidi na `/codered/board` →
+kapiteni se prijave → moderator ide kroz korake (**Otvori / Zaključaj / Prikaži ključ / Sledeći korak**)
+i ocenjuje otvorene odgovore (0/2/5/8/10, saopštenje 0–15, bonus 0/5). Maksimum 100 poena.
+Ako kapiten promeni telefon, moderator klikne **Oslobodi tim** i kapiten se ponovo prijavi.
