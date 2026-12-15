@@ -7,7 +7,7 @@
 <title>Operation Code Red – kapiten</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/codered/cr.css?v=1">
+<link rel="stylesheet" href="/static/codered/cr.css?v=2">
 </head>
 <body>
 <div class="top"><div class="in">
@@ -24,11 +24,12 @@
     <p class="eyebrow" style="margin-top:12px">Pravna krizna simulacija</p>
     <h1 style="margin-top:6px">Prijava kapitena tima</h1>
     <p class="muted" style="margin-top:8px">Samo kapiten prijavljuje tim i predaje odluke. Ostali članovi rade uživo, sa štampanim materijalom.</p>
+    <p id="slots" class="small" style="margin-top:6px"></p>
     <div class="card">
       <label for="code">Kod vežbe (sa projektora)</label>
       <input id="code" autocomplete="off" autocapitalize="characters" placeholder="CR-0000" inputmode="text">
-      <label>Tim</label>
-      <div id="teamPick" class="teams"></div>
+      <label for="team">Naziv tima</label>
+      <input id="team" maxlength="24" autocomplete="off" placeholder="npr. Krizni štab Vračar">
       <label for="name">Ime kapitena</label>
       <input id="name" maxlength="40" autocomplete="given-name" placeholder="npr. Jelena">
       <button id="joinBtn" class="btn block">Prijavi tim</button>
@@ -51,7 +52,7 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) {} },
   };
 
-  let me = null, pickedTeam = null, renderedKey = "", leftAt = null, leftBase = null, busy = false;
+  let me = null, renderedKey = "", leftAt = null, leftBase = null, busy = false;
 
   async function api(path, body) {
     const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
@@ -66,27 +67,20 @@
   function renderJoin(d) {
     $("join").classList.remove("hidden"); $("game").classList.add("hidden");
     $("teamBadge").classList.add("hidden"); $("stepBadge").classList.add("hidden"); $("timer").textContent = "";
-    const box = $("teamPick"); box.textContent = "";
-    d.teams.forEach((t) => {
-      const b = el("button", t === pickedTeam ? "sel" : "", t);
-      b.type = "button";
-      if (d.taken.includes(t)) { b.disabled = true; b.title = "Tim već ima kapitena"; }
-      b.onclick = () => { pickedTeam = t; renderJoin(d); };
-      box.appendChild(b);
-    });
+    $("slots").textContent = "Prijavljeno timova: " + d.count + " od najviše " + d.max_teams + ".";
   }
   $("joinBtn").onclick = async () => {
     $("joinErr").textContent = "";
-    if (!pickedTeam) { $("joinErr").textContent = "Izaberite tim."; return; }
+    if ($("team").value.trim().length < 2) { $("joinErr").textContent = "Upišite naziv tima (najmanje 2 znaka)."; return; }
     $("joinBtn").disabled = true;
-    const j = await api("join", { code: $("code").value, team: pickedTeam, name: $("name").value });
+    const j = await api("join", { code: $("code").value, team: $("team").value, name: $("name").value });
     $("joinBtn").disabled = false;
     if (!j.ok) { $("joinErr").textContent = j.error || "Prijava nije uspela."; return; }
     renderedKey = ""; poll();
   };
 
   // ── IGRA ──
-  function draftKey(stepId) { return "cr_draft_" + me.team + "_" + stepId; }
+  function draftKey(stepId) { return "cr_draft_" + me.team_id + "_" + stepId; }
 
   function header(step) {
     const c = el("div", "card inject");
@@ -185,7 +179,7 @@
   function render(d) {
     $("join").classList.add("hidden");
     const g = $("game"); g.classList.remove("hidden");
-    $("teamBadge").textContent = "TIM " + d.team; $("teamBadge").className = "badge red";
+    $("teamBadge").textContent = d.team; $("teamBadge").className = "badge red";
     $("stepBadge").textContent = d.step.label; $("stepBadge").classList.remove("hidden");
     const step = d.step, sub = d.submission, reveal = d.status === "revealed";
     const key = [step.id, d.status, !!sub, d.show_scores, d.total, JSON.stringify(d.step_points), JSON.stringify(d.leaderboard)].join("|");
@@ -241,7 +235,7 @@
     d.leaderboard.forEach((r, i) => {
       const tr = el("tr");
       tr.appendChild(el("td", null, (i + 1) + "."));
-      const n = el("td", null, r.team + (r.team === d.team ? " (vi)" : "")); if (r.team === d.team) n.style.color = "var(--amber)";
+      const n = el("td", null, r.team + (r.id === d.team_id ? " (vi)" : "")); if (r.id === d.team_id) n.style.color = "var(--amber)";
       tr.appendChild(n); tr.appendChild(el("td", null, r.total + " / 100"));
       t.appendChild(tr);
     });

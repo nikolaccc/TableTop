@@ -88,14 +88,15 @@ Potpuno odvojen od Black Grid logike: svoje rute, stanje, baza (`codered.db` por
 
 | Adresa | Ko | Šta |
 |---|---|---|
-| `/codered` | kapiten tima (telefon) | prijava kodom vežbe, izbor tima, predaja odgovora |
+| `/codered` | kapiten tima (telefon) | prijava kodom vežbe, sopstveni naziv tima i ime kapitena, predaja odgovora |
 | `/codered/mod` | moderator | nova vežba, tok koraka, zaključavanje, ključ, ocene, CSV izvoz |
 | `/codered/board` | projektor | QR kod, kod vežbe, status timova, rang-lista |
 
 Fajlovi: `codered.py` (logika), `codered_data.py` (sadržaj — pitanja i ključ menjaju se ovde),
 `templates/codered/*.html`, `static/codered/` (stil i QR kod).
 
-Tok: moderator klikne **Nova vežba** (2–6 timova) → kod `CR-xxxx` se vidi na `/codered/board` →
+Tok: moderator klikne **Nova vežba** (najviše 2–10 timova; timovi sami biraju naziv) → kod `CR-xxxx` se vidi na `/codered/board` →
 kapiteni se prijave → moderator ide kroz korake (**Otvori / Zaključaj / Prikaži ključ / Sledeći korak**)
 i ocenjuje otvorene odgovore (0/2/5/8/10, saopštenje 0–15, bonus 0/5). Maksimum 100 poena.
-Ako kapiten promeni telefon, moderator klikne **Oslobodi tim** i kapiten se ponovo prijavi.
+Ako kapiten promeni telefon, moderator klikne **Oslobodi** i kapiten se ponovo prijavi istim nazivom tima (odgovori ostaju).
+**Ukloni** briše tim sa svim odgovorima (npr. pogrešno upisan naziv).

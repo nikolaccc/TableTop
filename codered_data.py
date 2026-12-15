@@ -10,7 +10,8 @@ Format koraka:
   kind = "end"       — kraj vežbe
 """
 
-TEAM_NAMES = ["ALFA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT"]
+MAX_TEAMS = 10          # gornja granica broja timova
+TEAM_NAME_MIN, TEAM_NAME_MAX = 2, 24
 
 INTRO = {
     "title": "Bolnica pod napadom – 24 sata za odluku",

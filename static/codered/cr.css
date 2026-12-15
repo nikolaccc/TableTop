@@ -56,10 +56,10 @@ button { font: inherit; cursor: pointer; border: none; border-radius: 10px; min-
 .err { color: #FF9A9D; margin-top: 10px; min-height: 22px; font-size: 14px; }
 
 /* Team picker */
-.teams { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.teams button { background: var(--ink); color: var(--text); border: 1px solid var(--line); font-family: var(--head); letter-spacing: 1px; }
-.teams button.sel { background: var(--red-deep); border-color: var(--red); color: #fff; }
-.teams button:disabled { opacity: .35; text-decoration: line-through; }
+
+
+
+
 
 /* Multiple choice */
 .q { margin-top: 18px; }

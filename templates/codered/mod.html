@@ -7,7 +7,7 @@
 <title>Operation Code Red – moderator</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/codered/cr.css?v=1">
+<link rel="stylesheet" href="/static/codered/cr.css?v=2">
 </head>
 <body>
 <div class="top"><div class="in wide">
@@ -44,8 +44,8 @@
           </div>
         </div>
         <div class="row" style="margin-top:14px">
-          <label for="tc" style="margin:0">Broj timova</label>
-          <select id="tc" style="width:90px"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
+          <label for="tc" style="margin:0">Najviše timova</label>
+          <select id="tc" style="width:90px"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option selected>10</option></select>
           <button id="newBtn" class="btn ghost sm">Nova vežba (briše sve)</button>
           <span class="spacer"></span>
           <button id="logoutBtn" class="btn ghost sm">Odjava</button>
@@ -129,7 +129,7 @@
   $("newBtn").onclick = async () => {
     if (!newArmed) { newArmed = true; $("newBtn").textContent = "Sigurno? Klik ponovo"; $("newBtn").classList.add("amber"); setTimeout(() => { newArmed = false; $("newBtn").textContent = "Nova vežba (briše sve)"; $("newBtn").classList.remove("amber"); }, 4000); return; }
     newArmed = false; $("newBtn").textContent = "Nova vežba (briše sve)"; $("newBtn").classList.remove("amber");
-    const j = await api("mod/setup", { team_count: parseInt($("tc").value, 10) });
+    const j = await api("mod/setup", { max_teams: parseInt($("tc").value, 10) });
     $("newErr").textContent = j.ok ? "" : (j.error || "Greška");
     lastRowsKey = ""; poll();
   };
@@ -149,7 +149,7 @@
     $("login").classList.add("hidden"); $("panel").classList.remove("hidden");
     $("codeBadge").textContent = d.code; $("codeBadge").classList.remove("hidden");
     $("code").textContent = d.code; $("url").textContent = d.public_url;
-    $("tc").value = String(d.team_count);
+    $("tc").value = String(d.max_teams);
     $("showScores").checked = d.show_scores;
 
     const st = $("steps"); st.textContent = "";
@@ -168,20 +168,23 @@
     $("keyLine").textContent = step.correct && step.correct.length ? "Ključ: " + step.correct.map((c, i) => (i + 1) + " – " + c).join(", ") : "";
 
     // Redovi timova: ne crtaj ponovo ako se ništa nije promenilo (da klik na ocenu ne "skače").
-    const rowsKey = JSON.stringify([step.id, d.status, d.teams.map((t) => [t.team, t.captain, t.sub, t.scores.per[step.id]])]);
+    const rowsKey = JSON.stringify([step.id, d.status, d.teams.map((t) => [t.id, t.team, t.captain, t.active, t.sub, t.scores.per[step.id]])]);
     if (rowsKey !== lastRowsKey) {
       lastRowsKey = rowsKey;
       const tb = $("rows"); tb.textContent = "";
+      if (!d.teams.length) { const tr = el("tr"); const td = el("td", "small", "Još nijedan tim nije prijavljen. Kod vežbe je na ekranu za projektor."); td.colSpan = 5; tr.appendChild(td); tb.appendChild(tr); }
       d.teams.forEach((t) => {
         const tr = el("tr");
         tr.appendChild(el("td", null, t.team)).style.fontFamily = "var(--head)";
         const cap = el("td");
-        if (t.captain) {
-          cap.appendChild(el("div", null, t.captain));
-          const rb = el("button", "btn ghost sm", "Oslobodi tim"); rb.style.marginTop = "6px";
-          rb.onclick = () => act("mod/release_team", { team: t.team });
-          cap.appendChild(rb);
-        } else cap.appendChild(el("span", "small", "nije prijavljen"));
+        cap.appendChild(el("div", null, t.captain));
+        if (!t.active) cap.appendChild(el("div", "small", "oslobođen – čeka novu prijavu"));
+        const bx = el("div", "row"); bx.style.marginTop = "6px";
+        if (t.active) { const rb = el("button", "btn ghost sm", "Oslobodi"); rb.title = "Kapiten može ponovo da se prijavi istim nazivom tima, odgovori ostaju"; rb.onclick = () => act("mod/release_team", { team: t.id }); bx.appendChild(rb); }
+        const xb = el("button", "btn ghost sm", "Ukloni"); let armed = false;
+        xb.title = "Briše tim sa svim odgovorima i poenima";
+        xb.onclick = () => { if (!armed) { armed = true; xb.textContent = "Sigurno?"; xb.classList.add("amber"); setTimeout(() => { armed = false; xb.textContent = "Ukloni"; xb.classList.remove("amber"); }, 4000); return; } act("mod/remove_team", { team: t.id }); };
+        bx.appendChild(xb); cap.appendChild(bx);
         tr.appendChild(cap);
         const ans = el("td");
         if (!scored) ans.appendChild(el("span", "small", "—"));
@@ -202,7 +205,7 @@
           const box = el("div", "scale");
           d.scale.forEach((p) => {
             const b = el("button", cur === p ? "on" : "", String(p)); b.type = "button";
-            b.onclick = () => act("mod/score", { team: t.team, step_id: step.id, points: cur === p ? null : p });
+            b.onclick = () => act("mod/score", { team: t.id, step_id: step.id, points: cur === p ? null : p });
             box.appendChild(b);
           });
           sc.appendChild(box);
@@ -217,12 +220,12 @@
     const hr = el("tr"); hr.appendChild(el("th", null, "#")); hr.appendChild(el("th", null, "Tim"));
     d.scored_steps.forEach((s) => hr.appendChild(el("th", null, s.label + " /" + s.max)));
     hr.appendChild(el("th", null, "Ukupno /" + d.max_total)); hd.appendChild(hr);
-    const by = {}; d.teams.forEach((t) => by[t.team] = t);
+    const by = {}; d.teams.forEach((t) => by[t.id] = t);
     const lb = $("lbBody"); lb.textContent = "";
     d.leaderboard.forEach((r, i) => {
       const tr = el("tr"); tr.appendChild(el("td", null, String(i + 1))); tr.appendChild(el("td", null, r.team));
       d.scored_steps.forEach((s) => {
-        const p = by[r.team].scores.per[s.id];
+        const p = by[r.id].scores.per[s.id];
         const pend = p.submitted && p.open == null;
         tr.appendChild(el("td", pend ? "small" : null, p.submitted ? (p.auto + (p.open || 0)) + (pend ? " (čeka ocenu)" : "") : "—"));
       });

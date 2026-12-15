@@ -6,18 +6,21 @@
 <title>Operation Code Red – projektor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap">
-<link rel="stylesheet" href="/static/codered/cr.css?v=1">
+<link rel="stylesheet" href="/static/codered/cr.css?v=2">
 <style>
   body { overflow: hidden; }
-  .stage { height: 100dvh; display: grid; grid-template-columns: 1fr 1.25fr; gap: 4vw; padding: 5vh 5vw; }
+  .stage { height: 100dvh; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.5fr); gap: 4vw; padding: 5vh 5vw; }
   .join { display: flex; flex-direction: column; justify-content: center; gap: 2.4vh; }
   .join img { width: min(30vw, 46vh); height: auto; border-radius: 14px; background: #F4F1EC; padding: 1.2vw; }
-  .code { font-family: var(--head); font-size: 7vw; line-height: 1; color: var(--paper); }
+  .code { white-space: nowrap; font-family: var(--head); font-size: 5.6vw; line-height: 1; color: var(--paper); }
   .url { font-size: 1.6vw; color: var(--text-2); }
   .right { display: flex; flex-direction: column; justify-content: center; gap: 3vh; }
   .stepl { font-family: var(--head); color: var(--amber); font-size: 1.8vw; letter-spacing: .2vw; text-transform: uppercase; }
   .stept { font-family: var(--head); color: var(--paper); font-size: 3.6vw; line-height: 1.1; }
-  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1vw; }
+  .chips { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 1vw; }
+  .chips.many { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .chips.many .chip .n { font-size: 1.6vw; }
+  .chip .n { line-height: 1.15; overflow-wrap: anywhere; }
   .chip { border: 2px solid var(--line); border-radius: 12px; padding: 1.4vh 1vw; background: var(--panel); }
   .chip .n { font-family: var(--head); font-size: 2.2vw; color: var(--paper); letter-spacing: .1vw; }
   .chip .s { font-size: 1.2vw; color: var(--text-3); }
@@ -54,7 +57,7 @@
     if (!last) return;
     const scored = ["phase", "statement", "bonus"].includes(last.step.kind);
     let t = "";
-    if (last.step.kind === "lobby") t = "Kapiteni: skenirajte QR kod, unesite kod vežbe i izaberite tim.";
+    if (last.step.kind === "lobby") t = "Kapiteni: skenirajte QR kod, unesite kod vežbe, naziv tima i svoje ime. Prijavljeno " + last.teams.length + " od najviše " + last.max_teams + ".";
     else if (scored) {
       const n = last.teams.filter((x) => x.submitted).length;
       t = (last.status === "open" ? "Predaja otvorena" : last.status === "closed" ? "Predaja zaključana" : "Ključ prikazan") + " • predalo " + n + " od " + last.teams.length + " timova";
@@ -73,11 +76,11 @@
       $("stept").textContent = d.step.title;
       leftBase = d.left; leftAt = Date.now(); status();
       const scored = ["phase", "statement", "bonus"].includes(d.step.kind);
-      const ch = $("chips"); ch.textContent = "";
+      const ch = $("chips"); ch.textContent = ""; ch.classList.toggle("many", d.teams.length > 6);
       d.teams.forEach((t) => {
         const c = el("div", "chip" + (t.joined ? " joined" : "") + (scored && t.submitted ? " sub" : ""));
         c.appendChild(el("div", "n", t.team));
-        c.appendChild(el("div", "s", !t.joined ? "čeka kapitena" : scored ? (t.submitted ? "✓ predato" : "radi…") : "prijavljen"));
+        c.appendChild(el("div", "s", scored ? (t.submitted ? "✓ predato" : "radi…") : (t.joined ? "prijavljen" : "čeka kapitena")));
         ch.appendChild(c);
       });
       const lb = $("lb"), body = $("lbBody");

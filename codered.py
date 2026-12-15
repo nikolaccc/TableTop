@@ -125,18 +125,19 @@ LOCK = threading.RLock()
 def _new_code() -> str:
     return f"CR-{secrets.randbelow(9000) + 1000}"
 
-def _fresh_state(team_count: int = 4) -> dict:
+def _fresh_state(max_teams: int = D.MAX_TEAMS) -> dict:
     return {
         "code": _new_code(),
-        "team_count": max(2, min(6, int(team_count))),
+        "max_teams": max(2, min(D.MAX_TEAMS, int(max_teams))),
+        "seq": 0,                  # brojač za interne oznake timova (t1, t2…)
         "step": 0,
         "status": "open",          # open | closed | revealed
         "deadline": None,          # epoch s, samo informativno (tajmer na telefonu)
         "minutes": 7,
         "show_scores": False,
-        "teams": {},               # team -> {token, captain, joined}
-        "subs": {},                # team -> step_id -> {mc:[..], open:str, ts}
-        "open_scores": {},         # team -> step_id -> int
+        "teams": {},               # tid -> {name, token, captain, joined}; token "" = oslobođen
+        "subs": {},                # tid -> step_id -> {mc:[..], open:str, ts}
+        "open_scores": {},         # tid -> step_id -> int
         "mods": {},                # token -> expires
         "created": time.time(),
     }
@@ -163,12 +164,14 @@ def _load():
             row = c.execute("SELECT value FROM kv WHERE key='state'").fetchone()
         if row:
             data = json.loads(row[0])
+            if "max_teams" not in data:      # stari format (fiksni timovi) — počni iz početka
+                raise ValueError("stari format stanja")
             base = _fresh_state()
             base.update(data)
             STATE = base
             return
     except Exception as e:  # pragma: no cover
-        print(f"[CODERED] load error: {e}")
+        print(f"[CODERED] load: {e} — novo stanje")
     STATE = _fresh_state()
 
 _load()
@@ -177,7 +180,22 @@ print(f"[CODERED] modul učitan. DB={DB_PATH}")
 # ─── HELPERS ──────────────────────────────────────────────────────────────────
 
 def _teams() -> list[str]:
-    return D.TEAM_NAMES[:STATE["team_count"]]
+    """Interne oznake timova, redom prijave."""
+    return sorted(STATE["teams"], key=lambda t: STATE["teams"][t]["joined"])
+
+def _name(tid: str) -> str:
+    return STATE["teams"].get(tid, {}).get("name", tid)
+
+def _clean_name(raw: str, lo: int, hi: int) -> str | None:
+    txt = " ".join("".join(ch for ch in str(raw) if ch.isprintable()).split())
+    return txt if lo <= len(txt) <= hi else None
+
+def _find_by_name(name: str) -> str | None:
+    key = name.casefold()
+    for tid, t in STATE["teams"].items():
+        if t["name"].casefold() == key:
+            return tid
+    return None
 
 def _step() -> dict:
     return D.STEPS[max(0, min(STATE["step"], len(D.STEPS) - 1))]
@@ -185,9 +203,9 @@ def _step() -> dict:
 def _captain_team(token: str | None) -> str | None:
     if not token:
         return None
-    for team, t in STATE["teams"].items():
-        if hmac.compare_digest(t.get("token", ""), token):
-            return team
+    for tid, t in STATE["teams"].items():
+        if t.get("token") and hmac.compare_digest(t["token"], token):
+            return tid
     return None
 
 def _is_mod(token: str | None) -> bool:
@@ -232,8 +250,10 @@ def _leaderboard() -> list[dict]:
     rows = []
     for team in _teams():
         sc = _team_scores(team)
-        rows.append({"team": team, "total": sc["total"], "joined": team in STATE["teams"]})
-    rows.sort(key=lambda r: (-r["total"], D.TEAM_NAMES.index(r["team"])))
+        rows.append({"id": team, "team": _name(team), "total": sc["total"],
+                     "joined": bool(STATE["teams"][team].get("token"))})
+    order = {t: i for i, t in enumerate(_teams())}
+    rows.sort(key=lambda r: (-r["total"], order[r["id"]]))
     return rows
 
 def _public_step(step: dict, reveal: bool) -> dict:
@@ -261,7 +281,7 @@ def _deadline_left() -> int | None:
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 async def page_captain(request: Request):
-    return templates.TemplateResponse("codered/play.html", {"request": request, "teams": D.TEAM_NAMES})
+    return templates.TemplateResponse("codered/play.html", {"request": request})
 
 @router.get("/mod", response_class=HTMLResponse)
 async def page_mod(request: Request):
@@ -275,8 +295,8 @@ async def page_board(request: Request):
 
 class JoinBody(BaseModel):
     code: str = Field(max_length=20)
-    team: str = Field(max_length=20)
-    name: str = Field(max_length=NAME_MAX)
+    team: str = Field(max_length=60)
+    name: str = Field(max_length=80)
 
 class SubmitBody(BaseModel):
     step_id: str = Field(max_length=20)
@@ -290,23 +310,36 @@ async def api_join(request: Request, body: JoinBody):
     code = body.code.strip().upper().replace("–", "-").replace(" ", "")
     if code and not code.startswith("CR-") and code.isdigit():
         code = "CR-" + code
-    team = body.team.strip().upper()
-    name = " ".join(body.name.split())[:NAME_MAX]
+    team_name = _clean_name(body.team, D.TEAM_NAME_MIN, D.TEAM_NAME_MAX)
+    name = _clean_name(body.name, 1, NAME_MAX)
     with LOCK:
         if not hmac.compare_digest(code, STATE["code"]):
             return JSONResponse({"ok": False, "error": "Pogrešan kod vežbe. Pogledajte projektor."})
-        if team not in _teams():
-            return JSONResponse({"ok": False, "error": "Izaberite tim."})
+        if not team_name:
+            return JSONResponse({"ok": False, "error": f"Naziv tima mora imati {D.TEAM_NAME_MIN}–{D.TEAM_NAME_MAX} znakova."})
         if not name:
             return JSONResponse({"ok": False, "error": "Unesite ime kapitena."})
-        existing = STATE["teams"].get(team)
         cur = request.cookies.get(COOKIE_CAP)
-        if existing and not (cur and hmac.compare_digest(existing["token"], cur)):
-            return JSONResponse({"ok": False, "error": f"Tim {team} već ima kapitena ({existing['captain']}). "
-                                                       "Ako ste promenili telefon, zamolite moderatora da oslobodi tim."})
-        token = existing["token"] if existing else secrets.token_urlsafe(24)
-        STATE["teams"][team] = {"token": token, "captain": name, "joined": time.time()}
+        mine = _captain_team(cur)
+        tid = _find_by_name(team_name)
+        if mine and mine != tid:
+            return JSONResponse({"ok": False, "error": f"Ovaj telefon je već kapiten tima „{_name(mine)}“."})
+        if tid:
+            t = STATE["teams"][tid]
+            if t.get("token") and tid != mine:
+                return JSONResponse({"ok": False, "error": f"Tim „{t['name']}“ već postoji i ima kapitena ({t['captain']}). "
+                                                           "Izaberite drugi naziv ili zamolite moderatora da oslobodi tim."})
+            token = t.get("token") or secrets.token_urlsafe(24)
+            t.update({"token": token, "captain": name})
+        else:
+            if len(STATE["teams"]) >= STATE["max_teams"]:
+                return JSONResponse({"ok": False, "error": f"Sva mesta su popunjena ({STATE['max_teams']} timova)."})
+            STATE["seq"] += 1
+            tid = f"t{STATE['seq']}"
+            token = secrets.token_urlsafe(24)
+            STATE["teams"][tid] = {"name": team_name, "token": token, "captain": name, "joined": time.time()}
         _save()
+        team = STATE["teams"][tid]["name"]
     resp = JSONResponse({"ok": True, "team": team})
     return _set_cookie(request, resp, COOKIE_CAP, token, CAP_TTL)
 
@@ -315,14 +348,15 @@ async def api_me(request: Request):
     with LOCK:
         team = _captain_team(request.cookies.get(COOKIE_CAP))
         if not team:
-            return {"ok": True, "joined": False, "team_count": STATE["team_count"],
-                    "teams": _teams(), "taken": list(STATE["teams"].keys())}
+            return {"ok": True, "joined": False, "max_teams": STATE["max_teams"],
+                    "count": len(STATE["teams"])}
         step = _step()
         reveal = STATE["status"] == "revealed"
         sub = STATE["subs"].get(team, {}).get(step["id"])
         sc = _team_scores(team)
         out = {
-            "ok": True, "joined": True, "team": team, "captain": STATE["teams"][team]["captain"],
+            "ok": True, "joined": True, "team": _name(team), "team_id": team,
+            "captain": STATE["teams"][team]["captain"],
             "step_index": STATE["step"], "step_count": len(D.STEPS),
             "status": STATE["status"], "left": _deadline_left(),
             "step": _public_step(step, reveal),
@@ -384,12 +418,12 @@ async def api_board():
         teams = []
         for team in _teams():
             teams.append({
-                "team": team,
-                "joined": team in STATE["teams"],
+                "team": _name(team),
+                "joined": bool(STATE["teams"][team].get("token")),
                 "submitted": bool(STATE["subs"].get(team, {}).get(step["id"])),
             })
         return {
-            "code": STATE["code"], "status": STATE["status"], "left": _deadline_left(),
+            "code": STATE["code"], "max_teams": STATE["max_teams"], "status": STATE["status"], "left": _deadline_left(),
             "step": {"label": step["label"], "title": step["title"], "kind": step["kind"],
                      "clock": step.get("clock", "")},
             "teams": teams,
@@ -402,7 +436,7 @@ class LoginBody(BaseModel):
     password: str = Field(max_length=200)
 
 class SetupBody(BaseModel):
-    team_count: int = Field(ge=2, le=6)
+    max_teams: int = Field(ge=2, le=D.MAX_TEAMS)
 
 class GotoBody(BaseModel):
     step: int = Field(ge=0, le=len(D.STEPS) - 1)
@@ -460,16 +494,16 @@ async def api_mod_state(request: Request):
         step = _step()
         teams = []
         for team in _teams():
-            t = STATE["teams"].get(team)
+            t = STATE["teams"][team]
             sc = _team_scores(team)
             teams.append({
-                "team": team,
-                "captain": t["captain"] if t else None,
+                "id": team, "team": t["name"],
+                "captain": t["captain"], "active": bool(t.get("token")),
                 "sub": STATE["subs"].get(team, {}).get(step["id"]),
                 "scores": sc,
             })
         return {
-            "ok": True, "code": STATE["code"], "team_count": STATE["team_count"],
+            "ok": True, "code": STATE["code"], "max_teams": STATE["max_teams"],
             "step_index": STATE["step"], "status": STATE["status"], "left": _deadline_left(),
             "minutes": STATE.get("minutes", 7), "show_scores": STATE["show_scores"],
             "steps": [{"id": s["id"], "label": s["label"], "kind": s["kind"]} for s in D.STEPS],
@@ -488,7 +522,7 @@ async def api_mod_setup(request: Request, body: SetupBody):
     global STATE
     with LOCK:
         mods = STATE.get("mods", {})
-        STATE = _fresh_state(body.team_count)
+        STATE = _fresh_state(body.max_teams)
         STATE["mods"] = mods
         _save()
     return {"ok": True, "code": STATE["code"]}
@@ -522,7 +556,7 @@ async def api_mod_score(request: Request, body: ScoreBody):
     if (g := _mod_guard(request)):
         return g
     step = _step_by_id(body.step_id)
-    if not step or body.team not in D.TEAM_NAMES or step["kind"] not in ("phase", "statement", "bonus"):
+    if not step or body.team not in STATE["teams"] or step["kind"] not in ("phase", "statement", "bonus"):
         return JSONResponse({"ok": False, "error": "Nepoznat tim ili korak."})
     if body.points is not None and body.points not in D.OPEN_SCALE.get(step["open_max"], []):
         return JSONResponse({"ok": False, "error": "Nedozvoljen broj poena."})
@@ -536,10 +570,25 @@ async def api_mod_score(request: Request, body: ScoreBody):
 
 @router.post("/api/mod/release_team")
 async def api_mod_release(request: Request, body: TeamBody):
+    """Oslobađa tim za novi telefon; naziv, odgovori i poeni ostaju."""
+    if (g := _mod_guard(request)):
+        return g
+    with LOCK:
+        t = STATE["teams"].get(body.team)
+        if t:
+            t["token"] = ""
+            _save()
+    return {"ok": True}
+
+@router.post("/api/mod/remove_team")
+async def api_mod_remove(request: Request, body: TeamBody):
+    """Briše tim zajedno sa odgovorima i poenima (npr. pogrešno upisan naziv)."""
     if (g := _mod_guard(request)):
         return g
     with LOCK:
         STATE["teams"].pop(body.team, None)
+        STATE["subs"].pop(body.team, None)
+        STATE["open_scores"].pop(body.team, None)
         _save()
     return {"ok": True}
 
@@ -567,8 +616,8 @@ async def api_mod_export(request: Request):
     w.writerow(header)
     with LOCK:
         for team in _teams():
-            t = STATE["teams"].get(team)
-            row = [team, t["captain"] if t else ""]
+            t = STATE["teams"][team]
+            row = [t["name"], t["captain"]]
             for s in D.SCORED_STEPS:
                 sub = STATE["subs"].get(team, {}).get(s["id"]) or {}
                 if s.get("mc"):
